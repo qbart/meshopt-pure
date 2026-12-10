@@ -2500,6 +2500,8 @@ pub fn process(path: &str) -> Result<()> {
 
     remesh_mesh(&mesh, 128, 0)?;
     remesh_mesh(&mesh, 128, REMESH_SOLVE)?;
+    remesh_mesh(&mesh, 128, REMESH_SOLVE | REMESH_SMOOTH)?;
+    remesh_mesh(&mesh, 128, REMESH_SOLVE | REMESH_THICKEN)?;
 
     process_deinterleaved(path)
 }
