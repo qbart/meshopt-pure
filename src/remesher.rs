@@ -12,6 +12,10 @@ use crate::validate;
 pub const REMESH_SHELL: u32 = 1 << 0;
 /// Compute optimal output positions that approximate the original surface as closely as possible.
 pub const REMESH_SOLVE: u32 = 1 << 1;
+/// Smooth output positions, adhering to the original surface if solving is enabled.
+pub const REMESH_SMOOTH: u32 = 1 << 2;
+/// Thicken thin surfaces, producing unique vertex positions for each side.
+pub const REMESH_THICKEN: u32 = 1 << 3;
 /// Development-only option: place output vertices at voxel centers. Do *not* use.
 #[doc(hidden)]
 pub const REMESH_INTERNAL_DEBUG: u32 = 1 << 30;
@@ -163,6 +167,10 @@ struct Voxel {
     pz: f32,
     w: f32,
 
+    nx: f32,
+    ny: f32,
+    nz: f32,
+
     // a00*x^2 + a11*y^2 + a22*z^2 + 2*a10*xy + 2*a20*xz + 2*a21*yz + 2*b0*x + 2*b1*y + 2*b2*z + c
     a00: f32,
     a11: f32,
@@ -181,6 +189,12 @@ fn voxel_accumulate(vox: &mut Voxel, px: f32, py: f32, pz: f32, w: f32) {
     vox.py += py * w;
     vox.pz += pz * w;
     vox.w += w;
+}
+
+fn voxel_accumulate_n(vox: &mut Voxel, nx: f32, ny: f32, nz: f32, w: f32) {
+    vox.nx += nx * w;
+    vox.ny += ny * w;
+    vox.nz += nz * w;
 }
 
 fn voxel_accumulate_q(vox: &mut Voxel, a: f32, b: f32, c: f32, d: f32, w: f32) {
@@ -385,6 +399,10 @@ fn voxelize(
 
                     voxel_accumulate(vox, px, py, pz, weight);
 
+                    if options & REMESH_THICKEN != 0 {
+                        voxel_accumulate_n(vox, nx, ny, nz, weight);
+                    }
+
                     if options & REMESH_SOLVE != 0 {
                         let distance = nx * px + ny * py + nz * pz;
                         voxel_accumulate_q(vox, nx, ny, nz, -distance, weight);
@@ -529,10 +547,7 @@ fn solidify(grid: &mut Grid) {
     }
 }
 
-fn solve(voxels: &mut [Voxel], scale: f32, options: u32) {
-    // regularization factor is a tradeoff between solve stability/uniformity and adherence to the original surface
-    let factor = 3e-2;
-
+fn solve(voxels: &mut [Voxel], scale: f32, options: u32, factor: f32) {
     // cutoff is a squared distance in model space; sqrt(3)/scale is the voxel diagonal
     let cutoff = 3.0 / (scale * scale);
     let rscale = 1.0 / scale;
@@ -577,20 +592,25 @@ fn solve(voxels: &mut [Voxel], scale: f32, options: u32) {
     }
 }
 
-fn emit_vertex(result: &mut [f32], x: usize, y: usize, z: usize, corner: u16, grid: &Grid, voxels: &[Voxel], offset: &[f32; 3]) {
+/// Returns the voxel index of the emitted vertex (C++ asserts the corner voxel exists; 0 otherwise).
+fn emit_vertex(result: &mut [f32], x: usize, y: usize, z: usize, corner: u16, grid: &Grid, voxels: &[Voxel], offset: &[f32; 3]) -> u32 {
     let (ox, oy, oz) = (
         usize::from(corner & 1),
         usize::from((corner >> 1) & 1),
         usize::from((corner >> 2) & 1),
     );
 
-    if let Some(i) = grid.voxel_index(x + ox, y + oy, z + oz) {
-        let vox = &voxels[i];
+    let Some(i) = grid.voxel_index(x + ox, y + oy, z + oz) else {
+        return 0;
+    };
 
-        result[0] = vox.px + offset[0];
-        result[1] = vox.py + offset[1];
-        result[2] = vox.pz + offset[2];
-    }
+    let vox = &voxels[i];
+
+    result[0] = vox.px + offset[0];
+    result[1] = vox.py + offset[1];
+    result[2] = vox.pz + offset[2];
+
+    i as u32
 }
 
 fn octant_decider(x: usize, y: usize, z: usize, cube: usize, grid: &Grid, voxels: &[Voxel]) -> bool {
@@ -657,6 +677,7 @@ fn quadric_decider(x: usize, y: usize, z: usize, cube: usize, grid: &Grid, voxel
 
 fn polygonize(
     mut destination: Option<&mut [f32]>,
+    mut ids: Option<&mut [u32]>,
     max_triangle_count: usize,
     grid: &Grid,
     voxels: &[Voxel],
@@ -721,9 +742,13 @@ fn polygonize(
                     if result < max_triangle_count {
                         let out = &mut dest[result * 9..result * 9 + 9];
 
-                        emit_vertex(&mut out[0..3], x, y, z, (tri >> 8) & 0xf, grid, voxels, offset);
-                        emit_vertex(&mut out[3..6], x, y, z, (tri >> 4) & 0xf, grid, voxels, offset);
-                        emit_vertex(&mut out[6..9], x, y, z, tri & 0xf, grid, voxels, offset);
+                        let a = emit_vertex(&mut out[0..3], x, y, z, (tri >> 8) & 0xf, grid, voxels, offset);
+                        let b = emit_vertex(&mut out[3..6], x, y, z, (tri >> 4) & 0xf, grid, voxels, offset);
+                        let c = emit_vertex(&mut out[6..9], x, y, z, tri & 0xf, grid, voxels, offset);
+
+                        if let Some(ids) = ids.as_deref_mut() {
+                            ids[result * 3..result * 3 + 3].copy_from_slice(&[a, b, c]);
+                        }
                     }
 
                     result += 1;
@@ -733,6 +758,189 @@ fn polygonize(
     }
 
     result
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct Patch {
+    x: f32,
+    y: f32,
+    z: f32,
+    w: f32,
+
+    h: [u32; 2],
+    mask: u32,
+}
+
+fn hash_edge(mut h: u32) -> u32 {
+    // MurmurHash2 finalizer with an extra pre-multiplication as the input is a small integer
+    h = h.wrapping_mul(0x5bd1e995);
+    h ^= h >> 13;
+    h = h.wrapping_mul(0x5bd1e995);
+    h ^= h >> 15;
+
+    h
+}
+
+/// Output triangle normal from three voxel positions.
+fn triangle_normal(va: &Voxel, vb: &Voxel, vc: &Voxel) -> (f32, f32, f32) {
+    let (ex, ey, ez) = (vb.px - va.px, vb.py - va.py, vb.pz - va.pz);
+    let (fx, fy, fz) = (vc.px - va.px, vc.py - va.py, vc.pz - va.pz);
+
+    (ey * fz - ez * fy, ez * fx - ex * fz, ex * fy - ey * fx)
+}
+
+fn thicken(destination: &mut [f32], ids: &mut [u32], patches: &mut [Patch], count: usize, voxels: &[Voxel], scale: f32) {
+    patches.fill(Patch::default());
+
+    // classify sides: remap ids[] to 2*v+s where s is 0/1 for each corner
+    // note that the sides may not be consistent across the neighbors; a separate pass has to validate the assignments
+    for tri in ids[..count * 3].as_chunks_mut::<3>().0 {
+        let [a, b, c] = tri.map(|v| v as usize);
+
+        // compute output triangle normal
+        let (nx, ny, nz) = triangle_normal(&voxels[a], &voxels[b], &voxels[c]);
+
+        // accumulate triangle normals and classify corners into two sides
+        for id in tri.iter_mut() {
+            let p = &mut patches[*id as usize];
+
+            // each side is classified against the accumulated normal in the patch
+            let side = nx * p.x + ny * p.y + nz * p.z < 0.0;
+            let sign = if side { -1.0 } else { 1.0 };
+
+            p.x += nx * sign;
+            p.y += ny * sign;
+            p.z += nz * sign;
+            p.mask |= 1 << u32::from(side);
+
+            // corner ids use low bit to encode the side
+            *id = *id * 2 + u32::from(side);
+        }
+
+        // accumulate hash for each side which will be used to validate edge pairing
+        let [ha, hb, hc] = tri.map(hash_edge);
+
+        patches[a].h[(tri[0] & 1) as usize] = patches[a].h[(tri[0] & 1) as usize].wrapping_add(hc.wrapping_sub(hb));
+        patches[b].h[(tri[1] & 1) as usize] = patches[b].h[(tri[1] & 1) as usize].wrapping_add(ha.wrapping_sub(hc));
+        patches[c].h[(tri[2] & 1) as usize] = patches[c].h[(tri[2] & 1) as usize].wrapping_add(hb.wrapping_sub(ha));
+    }
+
+    // compute final side displacements
+    let displacement = 0.15 / scale;
+
+    for (vox, p) in voxels.iter().zip(patches.iter_mut()) {
+        if p.mask == 0 {
+            continue;
+        }
+
+        let l = (p.x * p.x + p.y * p.y + p.z * p.z).sqrt();
+        let dn = p.x * vox.nx + p.y * vox.ny + p.z * vox.nz;
+
+        // only split a double-sided vertex if adjacent triangles are classified into two properly paired sets
+        let mv = p.mask != 3 || (p.h[0] | p.h[1]) == 0;
+        let d = if mv && l > 0.0 { displacement / l } else { 0.0 };
+
+        p.x *= d;
+        p.y *= d;
+        p.z *= d;
+        p.mask |= u32::from(dn < 0.0) << 2; // record displacement alignment to only move one side below
+    }
+
+    // adjust all vertex positions based on corner ids
+    for (&id, out) in ids[..count * 3].iter().zip(destination.as_chunks_mut::<3>().0) {
+        let p = &patches[(id >> 1) as usize];
+
+        // only move the side where displacement is not aligned with the source normal: +1 for side 0, -1 for side 1, 0 if the move is blocked
+        // this avoids expanding the boundary for single-sided vertices, and keeps the sheets with mixed classification flat
+        let mv = ((p.mask >> 2) as i32 - (id & 1) as i32) as f32;
+
+        out[0] += p.x * mv;
+        out[1] += p.y * mv;
+        out[2] += p.z * mv;
+    }
+}
+
+fn smooth(
+    destination: &mut [f32],
+    ids: &[u32],
+    patches: &mut [Patch],
+    count: usize,
+    voxels: &mut [Voxel],
+    scale: f32,
+    offset: &[f32; 3],
+    options: u32,
+) {
+    const NEXT: [usize; 5] = [1, 2, 0, 1, 2];
+
+    patches.fill(Patch::default());
+
+    let tris = &ids[..count * 3].as_chunks::<3>().0;
+
+    // average triangle normals for each voxel; we need this to reduce or disable smoothing for creases/rims
+    for tri in tris.iter() {
+        let [a, b, c] = tri.map(|v| v as usize);
+
+        // compute output triangle normal
+        let (nx, ny, nz) = triangle_normal(&voxels[a], &voxels[b], &voxels[c]);
+        let nl = (nx * nx + ny * ny + nz * nz).sqrt();
+        let ns = if nl > 0.0 { 1.0 / nl } else { 0.0 };
+
+        for &id in tri {
+            let p = &mut patches[id as usize];
+
+            p.x += nx * ns;
+            p.y += ny * ns;
+            p.z += nz * ns;
+            p.w += 1.0;
+        }
+    }
+
+    // compute normal agreement; for flat regions we'd expect the length of accumulated normal to be close to ~w
+    for p in patches.iter_mut() {
+        if p.w == 0.0 {
+            continue;
+        }
+
+        let l = (p.x * p.x + p.y * p.y + p.z * p.z).sqrt();
+
+        p.x = 0.0;
+        p.y = 0.0;
+        p.z = 0.0;
+        p.w = if l < p.w * 0.5 { 0.0 } else { (l / p.w * 2.0 - 1.0) / p.w }; // normalized by neighbor count
+    }
+
+    // accumulate neighbor offsets for each voxel
+    for tri in tris.iter() {
+        for k in 0..3 {
+            let vc = &voxels[tri[k] as usize];
+            let vn = &voxels[tri[NEXT[k]] as usize];
+            let vp = &voxels[tri[NEXT[k + 1]] as usize];
+            let p = &mut patches[tri[k] as usize];
+
+            p.x += (vn.px + vp.px) * 0.5 - vc.px;
+            p.y += (vn.py + vp.py) * 0.5 - vc.py;
+            p.z += (vn.pz + vp.pz) * 0.5 - vc.pz;
+        }
+    }
+
+    // update voxel positions by moving them in the averaged direction towards neighbors
+    for (vox, p) in voxels.iter_mut().zip(patches.iter()) {
+        // note: solve expects positions to be weighted by w, so we need to reapply it
+        vox.px = (vox.px + p.x * p.w) * vox.w;
+        vox.py = (vox.py + p.y * p.w) * vox.w;
+        vox.pz = (vox.pz + p.z * p.w) * vox.w;
+    }
+
+    solve(voxels, scale, options, 5e-2);
+
+    // copy voxel positions back to destination
+    for (&id, out) in ids[..count * 3].iter().zip(destination.as_chunks_mut::<3>().0) {
+        let vox = &voxels[id as usize];
+
+        out[0] = vox.px + offset[0];
+        out[1] = vox.py + offset[1];
+        out[2] = vox.pz + offset[2];
+    }
 }
 
 /// Experimental: Voxel remesher.
@@ -783,7 +991,7 @@ fn remesh_u32(
         Error::InvalidArgument("resolution must be in 4..=256"),
     )?;
     let indices = validate::indices(indices, index_count, vertex_count)?;
-    let destination = match destination {
+    let mut destination = match destination {
         Some(d) => Some(validate::output(d, max_triangle_count * 9)?),
         None => {
             ensure(
@@ -849,9 +1057,47 @@ fn remesh_u32(
         );
 
         // compute final voxel positions; each voxel has a single resulting position that will be emitted during polygonization
-        solve(&mut voxels, scale, options);
+        solve(&mut voxels, scale, options, 3e-2);
     }
 
+    // some processing modes require an explicit triangulation; this is purely internal, the output remains unindexed
+    let postprocess = options & (REMESH_SMOOTH | REMESH_THICKEN) != 0;
+    let mut ids = if destination.is_some() && postprocess {
+        vec![0u32; max_triangle_count * 3]
+    } else {
+        Vec::new()
+    };
+
     // output triangles from the voxel grid; if destination is None, this still counts the number of triangles that would be generated
-    Ok(polygonize(destination, max_triangle_count, &grid, &voxels, scale, &offset, options))
+    let result = polygonize(
+        destination.as_deref_mut(),
+        if ids.is_empty() { None } else { Some(&mut ids) },
+        max_triangle_count,
+        &grid,
+        &voxels,
+        scale,
+        &offset,
+        options,
+    );
+
+    if let Some(destination) = destination
+        && postprocess
+    {
+        let count = result.min(max_triangle_count);
+
+        let mut patches = vec![Patch::default(); voxel_count];
+
+        // update voxel and destination positions with smoothed versions; patches is used as scratch
+        if options & REMESH_SMOOTH != 0 {
+            smooth(destination, &ids, &mut patches, count, &mut voxels, scale, &offset, options);
+        }
+
+        // update destination positions with thickened versions; patches is used as scratch
+        // note that after this, ids[] carry a per-corner side in the low bit, and some destination vertices are split and offset compared to the source voxel
+        if options & REMESH_THICKEN != 0 {
+            thicken(destination, &mut ids, &mut patches, count, &voxels, scale);
+        }
+    }
+
+    Ok(result)
 }
