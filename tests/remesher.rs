@@ -25,15 +25,11 @@ fn tent(n: u32) -> (Vec<f32>, Vec<u32>) {
     let mut vb = Vec::new();
     let mut ib = Vec::new();
 
-    for _y in 0..=n {
+    for y in 0..=n {
         for x in 0..=n {
             let fx = x as f32 / n as f32;
-            vb.extend([fx, (fx - 0.5).abs() * 0.375, 0.0]);
+            vb.extend([fx, (fx - 0.5).abs() * 0.375, y as f32 / n as f32]);
         }
-    }
-
-    for (i, v) in vb.chunks_exact_mut(3).enumerate() {
-        v[2] = (i as u32 / (n + 1)) as f32 / n as f32;
     }
 
     for y in 0..n {
@@ -67,21 +63,29 @@ fn remesh_smooth_thicken() -> Result<()> {
     let (tb, ti) = tent(16);
     let (cb, ci) = cube();
 
-    let cases: [(&[f32], &[u32], u32, usize, u64); 10] = [
-        (&tb, &ti, REMESH_SMOOTH, 3388, 0x28f5ae1e0c8a0515),
-        (&tb, &ti, REMESH_THICKEN, 3388, 0x24c84822c725ce2e),
-        (&tb, &ti, REMESH_SOLVE | REMESH_SMOOTH | REMESH_THICKEN, 3388, 0xceba869e1d2efd5f),
-        (&tb, &ti, REMESH_SHELL | REMESH_THICKEN, 3388, 0x24c84822c725ce2e),
-        (&tb, &ti, REMESH_SOLVE | REMESH_SMOOTH, 3388, 0xddf38a5ae67d0f98),
-        (&cb, &ci, REMESH_SMOOTH, 10092, 0x603d461f9fc52f3a),
-        (&cb, &ci, REMESH_THICKEN, 10092, 0x674e056f39920465),
-        (&cb, &ci, REMESH_SOLVE | REMESH_SMOOTH | REMESH_THICKEN, 10092, 0x3505dc0bd5226c3b),
-        (&cb, &ci, REMESH_SHELL | REMESH_THICKEN, 19496, 0x6141737141723f33),
-        (&cb, &ci, REMESH_SOLVE | REMESH_SMOOTH, 10092, 0x3505dc0bd5226c3b),
+    let all = REMESH_SOLVE | REMESH_SMOOTH | REMESH_THICKEN;
+
+    // (options, triangle count, hash) for the tent, then for the cube
+    let tent_cases = [
+        (REMESH_SMOOTH, 3388, 0x28f5ae1e0c8a0515),
+        (REMESH_THICKEN, 3388, 0x24c84822c725ce2e),
+        (all, 3388, 0xceba869e1d2efd5f),
+        (REMESH_SHELL | REMESH_THICKEN, 3388, 0x24c84822c725ce2e),
+        (REMESH_SOLVE | REMESH_SMOOTH, 3388, 0xddf38a5ae67d0f98),
+    ];
+    let cube_cases = [
+        (REMESH_SMOOTH, 10092, 0x603d461f9fc52f3a),
+        (REMESH_THICKEN, 10092, 0x674e056f39920465),
+        (all, 10092, 0x3505dc0bd5226c3b),
+        (REMESH_SHELL | REMESH_THICKEN, 19496, 0x6141737141723f33),
+        (REMESH_SOLVE | REMESH_SMOOTH, 10092, 0x3505dc0bd5226c3b),
     ];
 
-    for (vb, ib, options, count, hash) in cases {
-        assert_eq!(remesh_hash(vb, ib, options)?, (count, hash), "options {options}");
+    for (options, count, hash) in tent_cases {
+        assert_eq!(remesh_hash(&tb, &ti, options)?, (count, hash), "tent, options {options}");
+    }
+    for (options, count, hash) in cube_cases {
+        assert_eq!(remesh_hash(&cb, &ci, options)?, (count, hash), "cube, options {options}");
     }
 
     Ok(())
