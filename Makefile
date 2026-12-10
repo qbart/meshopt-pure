@@ -68,16 +68,16 @@ cross-setup:
 
 # NEON paths, then the scalar fallback
 test-aarch64:
-	$(AARCH64_ENV) cargo test --workspace --release --target $(AARCH64)
-	$(AARCH64_ENV) cargo test --release --target $(AARCH64) --no-default-features
+	$(AARCH64_ENV) cargo test --workspace --release --all-targets --target $(AARCH64)
+	$(AARCH64_ENV) cargo test --release --all-targets --target $(AARCH64) --no-default-features
 
 fuzz-aarch64:
 	$(AARCH64_ENV) cargo run -p meshoptimizer-fuzz --release --target $(AARCH64) --bin fuzz -- codec $(ITERATIONS) $(SEED)
 
 # simd128 paths, then the scalar build
 test-wasm:
-	$(WASM_ENV) $(WASM_SIMD) cargo test --workspace --release --target $(WASM)
-	$(WASM_ENV) cargo test --workspace --release --target $(WASM)
+	$(WASM_ENV) $(WASM_SIMD) cargo test --workspace --release --all-targets --target $(WASM)
+	$(WASM_ENV) cargo test --workspace --release --all-targets --target $(WASM)
 
 fuzz-wasm:
 	$(WASM_ENV) $(WASM_SIMD) cargo run -p meshoptimizer-fuzz --release --target $(WASM) --bin fuzz -- codec $(ITERATIONS) $(SEED)
