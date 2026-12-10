@@ -69,7 +69,7 @@ pub(crate) fn blocks8(data: &mut [u8], count: usize) -> &mut [[[u8; 16]; 2]] {
 
 /// `kDecodeTableMasks` / `kDecodeTableExtra`: for each pair of 4-bit triangle codes, the shuffle (bytes 6..16) and
 /// per-byte `next` increments (bytes 0..6) that roll the 16-byte state forward by two triangles, and the extra bytes
-/// consumed. State layout: 0..5 next extra bytes, 6..14 three triangles of index data, 15 the `next` index.
+/// consumed. State layout: 0..5 next extra bytes (for NEON this is part of the second register), 6..14 three triangles of index data, 15 the `next` index.
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 pub(crate) const TRIANGLE_TABLES: ([[u8; 16]; 256], [u8; 256]) = {
     let mut masks = [[0u8; 16]; 256];
@@ -95,7 +95,8 @@ pub(crate) const TRIANGLE_TABLES: ([[u8; 16]; 256], [u8; 256]) = {
         macro_rules! next_or_extra {
             ($var:expr, $ec:expr) => {
                 let ec = $ec;
-                shuf[$var] = if ec { extra } else { 15 };
+                // +16 is used for NEON wide table lookup
+                shuf[$var] = if ec { extra + 16 } else { 15 };
                 next[$var] = if ec { 0 } else { nextoff };
                 extra += ec as u8;
                 nextoff += 1 - ec as u8;

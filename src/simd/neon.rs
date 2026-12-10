@@ -424,15 +424,15 @@ fn decode_oct8(data: &mut [u8], count: usize) {
     for block in data[..count * 4].as_chunks_mut::<16>().0 {
         let n4 = load16s(block);
 
-        // sign-extends each of x,y in [x y ? ?] with arithmetic shifts
-        let xf = vshrq_n_s32::<24>(vshlq_n_s32::<24>(n4));
+        // sign-extends y with arithmetic shifts and unpack x to align it to 32-bit boundary; fixed-point conversion below shifts it right
+        let xfh = vshlq_n_s32::<24>(n4);
         let yf = vshrq_n_s32::<24>(vshlq_n_s32::<16>(n4));
 
         // unpack z; note that z is unsigned so we technically don't need to sign extend it
         let zf = vshrq_n_s32::<24>(vshlq_n_s32::<8>(n4));
 
         // convert x and y to floats and reconstruct z; this assumes zf encodes 1.f at the same bit count
-        let mut x = vcvtq_f32_s32(xf);
+        let mut x = vcvtq_n_f32_s32::<24>(xfh);
         let mut y = vcvtq_f32_s32(yf);
         let z = vsubq_f32(vcvtq_f32_s32(zf), vaddq_f32(vabsq_f32(x), vabsq_f32(y)));
 
@@ -479,8 +479,8 @@ fn decode_oct16(data: &mut [u8], count: usize) {
         // gather both x/y 16-bit pairs in each 32-bit lane
         let n4 = vuzpq_s32(n4_0, n4_1).0;
 
-        // sign-extends each of x,y in [x y] with arithmetic shifts
-        let xf = vshrq_n_s32::<16>(vshlq_n_s32::<16>(n4));
+        // sign-extends y with arithmetic shifts and unpack x to align it to 32-bit boundary; fixed-point conversion below shifts it right
+        let xfh = vshlq_n_s32::<16>(n4);
         let yf = vshrq_n_s32::<16>(n4);
 
         // unpack z; note that z is unsigned so we don't need to sign extend it
@@ -488,7 +488,7 @@ fn decode_oct16(data: &mut [u8], count: usize) {
         let zf = vandq_s32(z4, vdupq_n_s32(0x7fff));
 
         // convert x and y to floats and reconstruct z; this assumes zf encodes 1.f at the same bit count
-        let mut x = vcvtq_f32_s32(xf);
+        let mut x = vcvtq_n_f32_s32::<16>(xfh);
         let mut y = vcvtq_f32_s32(yf);
         let z = vsubq_f32(vcvtq_f32_s32(zf), vaddq_f32(vabsq_f32(x), vabsq_f32(y)));
 
@@ -514,19 +514,14 @@ fn decode_oct16(data: &mut [u8], count: usize) {
         let yr = vreinterpretq_s32_f32(vfmaq_f32(fsnap, y, s));
         let zr = vreinterpretq_s32_f32(vfmaq_f32(fsnap, z, s));
 
-        // mix x/z and y/0 to make 16-bit unpack easier
+        // mix x/z and y/w to make 16-bit unpack easier; w is in high 16 bits of z4
         let xzr = vsliq_n_s32::<16>(xr, zr);
-        let y0r = vandq_s32(yr, vdupq_n_s32(0xffff));
+        let ywr = vbslq_s32(vdupq_n_u32(0xffff), yr, z4);
 
-        // pack x/y/z using 16-bit unpacks; note that this has 0 where we should have .w
-        let zip = vzipq_s16(vreinterpretq_s16_s32(xzr), vreinterpretq_s16_s32(y0r));
-        let mut res_0 = vreinterpretq_s32_s16(zip.0);
-        let mut res_1 = vreinterpretq_s32_s16(zip.1);
-
-        // patch in .w
-        let maskw = vreinterpretq_u32_u64(vdupq_n_u64(0xffff000000000000));
-        res_0 = vbslq_s32(maskw, n4_0, res_0);
-        res_1 = vbslq_s32(maskw, n4_1, res_1);
+        // pack x/y/z/w using 16-bit unpacks
+        let zip = vzipq_s16(vreinterpretq_s16_s32(xzr), vreinterpretq_s16_s32(ywr));
+        let res_0 = vreinterpretq_s32_s16(zip.0);
+        let res_1 = vreinterpretq_s32_s16(zip.1);
 
         store16s(b0, res_0);
         store16s(b1, res_1);
@@ -550,10 +545,10 @@ fn decode_quat(data: &mut [u8], count: usize) {
         let q4_xy = vuzpq_s32(q4_0, q4_1).0;
         let q4_zc = vuzpq_s32(q4_0, q4_1).1;
 
-        // sign-extends each of x,y in [x y] with arithmetic shifts
-        let xf = vshrq_n_s32::<16>(vshlq_n_s32::<16>(q4_xy));
+        // sign-extends y,c with arithmetic shifts and unpack x,z to align them to 32-bit boundary; fixed-point conversion below shifts them right
+        let xfh = vshlq_n_s32::<16>(q4_xy);
         let yf = vshrq_n_s32::<16>(q4_xy);
-        let zf = vshrq_n_s32::<16>(vshlq_n_s32::<16>(q4_zc));
+        let zfh = vshlq_n_s32::<16>(q4_zc);
         let cf = vshrq_n_s32::<16>(q4_zc);
 
         // get a floating-point scaler using zc with bottom 2 bits set to 1 (which represents 1.f)
@@ -561,9 +556,9 @@ fn decode_quat(data: &mut [u8], count: usize) {
         let s = vcvtq_f32_s32(sf);
 
         // convert x/y/z to floating point (unscaled! implied scale of 1/sqrt(2.f) * 1/sf)
-        let x = vcvtq_f32_s32(xf);
+        let x = vcvtq_n_f32_s32::<16>(xfh);
         let y = vcvtq_f32_s32(yf);
-        let z = vcvtq_f32_s32(zf);
+        let z = vcvtq_n_f32_s32::<16>(zfh);
 
         // reconstruct w as a square root (unscaled); we clamp to 0.f to avoid NaN due to precision errors
         let ws = vmulq_f32(s, s);
@@ -611,8 +606,8 @@ fn decode_exp(data: &mut [u8], count: usize) {
         let es = vshlq_n_s32::<23>(vaddq_s32(ef, vdupq_n_s32(127)));
 
         // decode 24-bit mantissa into floating-point value
-        let mf = vshrq_n_s32::<8>(vshlq_n_s32::<8>(v));
-        let m = vcvtq_f32_s32(mf);
+        let mf = vshlq_n_s32::<8>(v);
+        let m = vcvtq_n_f32_s32::<8>(mf);
 
         let r = vmulq_f32(vreinterpretq_f32_s32(es), m);
 
@@ -633,13 +628,10 @@ fn decode_color8(data: &mut [u8], count: usize) {
         let mut af = vreinterpretq_s32_u32(vshrq_n_u32::<24>(vreinterpretq_u32_s32(c4)));
 
         // recover scale from alpha high bit
-        let mut as_ = af;
-        as_ = vorrq_s32(as_, vshrq_n_s32::<1>(as_));
-        as_ = vorrq_s32(as_, vshrq_n_s32::<2>(as_));
-        as_ = vorrq_s32(as_, vshrq_n_s32::<4>(as_));
+        let as_ = vreinterpretq_s32_u32(vshlq_u32(vdupq_n_u32(!0), vnegq_s32(vclzq_s32(af))));
 
-        // expand alpha by one bit to match other components
-        af = vorrq_s32(vandq_s32(vshlq_n_s32::<1>(af), as_), vandq_s32(af, vdupq_n_s32(1)));
+        // expand alpha by one bit to match other components, replicating bottom bit
+        af = vandq_s32(vsliq_n_s32::<1>(af, af), as_);
 
         // compute scaling factor
         let ss = vmulq_f32(vdupq_n_f32(255.0), vrecpeq_f32(vcvtq_f32_s32(as_)));
@@ -681,14 +673,10 @@ fn decode_color16(data: &mut [u8], count: usize) {
         let mut af = vreinterpretq_s32_u32(vshrq_n_u32::<16>(vreinterpretq_u32_s32(c4_cga)));
 
         // recover scale from alpha high bit
-        let mut as_ = af;
-        as_ = vorrq_s32(as_, vshrq_n_s32::<1>(as_));
-        as_ = vorrq_s32(as_, vshrq_n_s32::<2>(as_));
-        as_ = vorrq_s32(as_, vshrq_n_s32::<4>(as_));
-        as_ = vorrq_s32(as_, vshrq_n_s32::<8>(as_));
+        let as_ = vreinterpretq_s32_u32(vshlq_u32(vdupq_n_u32(!0), vnegq_s32(vclzq_s32(af))));
 
-        // expand alpha by one bit to match other components
-        af = vorrq_s32(vandq_s32(vshlq_n_s32::<1>(af), as_), vandq_s32(af, vdupq_n_s32(1)));
+        // expand alpha by one bit to match other components, replicating bottom bit
+        af = vandq_s32(vsliq_n_s32::<1>(af, af), as_);
 
         // compute scaling factor
         let ss = vdivq_f32(vdupq_n_f32(65535.0), vcvtq_f32_s32(as_));
@@ -762,10 +750,9 @@ fn decode_triangle_group(state: uint8x16_t, code: u8, extra: &[u8; 8]) -> uint8x
     let shuf = load16(&TRIANGLE_TABLES.0[usize::from(code)]);
     let next = vextq_u8::<6>(vdupq_n_u8(0), shuf);
 
-    // patch first 6 bytes with current extra and roll state forward
+    // roll state forward based on current state and extra; for NEON, the table is constructed to select extra bytes from the second register
     let ext = vcombine_u8(load8(extra), vdup_n_u8(0));
-    let state = vbslq_u8(vcombine_u8(vcreate_u8(0xffffffffffff), vdup_n_u8(0)), ext, state);
-    vaddq_u8(vqtbl1q_u8(state, shuf), next)
+    vaddq_u8(vqtbl2q_u8(uint8x16x2_t(state, ext), shuf), next)
 }
 
 /// `decodeVertexGroup`

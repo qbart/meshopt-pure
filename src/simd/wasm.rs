@@ -505,17 +505,13 @@ fn decode_oct16(data: &mut [u8], count: usize) {
         let yr = f32x4_add(f32x4_mul(y, s), fsnap);
         let zr = f32x4_add(f32x4_mul(z, s), fsnap);
 
-        // mix x/z and y/0 to make 16-bit unpack easier
+        // mix x/z and y/w to make 16-bit unpack easier; w is in high 16 bits of z4
         let xzr = v128_or(v128_and(xr, i32x4_splat(0xffff)), i32x4_shl(zr, 16));
-        let y0r = v128_and(yr, i32x4_splat(0xffff));
+        let ywr = v128_bitselect(yr, z4, i32x4_splat(0xffff));
 
-        // pack x/y/z using 16-bit unpacks; note that this has 0 where we should have .w
-        let mut res_0 = unpacklo16(xzr, y0r);
-        let mut res_1 = unpackhi16(xzr, y0r);
-
-        // patch in .w
-        res_0 = v128_or(res_0, v128_and(n4_0, u64x2_splat(0xffff000000000000)));
-        res_1 = v128_or(res_1, v128_and(n4_1, u64x2_splat(0xffff000000000000)));
+        // pack x/y/z/w using 16-bit unpacks
+        let res_0 = unpacklo16(xzr, ywr);
+        let res_1 = unpackhi16(xzr, ywr);
 
         store16(b0, res_0);
         store16(b1, res_1);

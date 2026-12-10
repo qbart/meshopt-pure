@@ -480,18 +480,13 @@ fn decode_oct16(data: &mut [u8], count: usize) {
         let yr = _mm_cvtps_epi32(_mm_mul_ps(y, s));
         let zr = _mm_cvtps_epi32(_mm_mul_ps(z, s));
 
-        // mix x/z and y/0 to make 16-bit unpack easier
+        // mix x/z and y/w to make 16-bit unpack easier; w is in high 16 bits of z4
         let xzr = _mm_or_si128(_mm_and_si128(xr, _mm_set1_epi32(0xffff)), _mm_slli_epi32::<16>(zr));
-        let y0r = _mm_and_si128(yr, _mm_set1_epi32(0xffff));
+        let ywr = _mm_or_si128(_mm_and_si128(yr, _mm_set1_epi32(0xffff)), _mm_andnot_si128(_mm_set1_epi32(0xffff), z4));
 
-        // pack x/y/z using 16-bit unpacks; note that this has 0 where we should have .w
-        let mut res_0 = _mm_unpacklo_epi16(xzr, y0r);
-        let mut res_1 = _mm_unpackhi_epi16(xzr, y0r);
-
-        // patch in .w
-        let maskw = _mm_set_epi32(0xffff0000u32 as i32, 0, 0xffff0000u32 as i32, 0);
-        res_0 = _mm_or_si128(res_0, _mm_and_si128(_mm_castps_si128(n4_0), maskw));
-        res_1 = _mm_or_si128(res_1, _mm_and_si128(_mm_castps_si128(n4_1), maskw));
+        // pack x/y/z/w using 16-bit unpacks
+        let res_0 = _mm_unpacklo_epi16(xzr, ywr);
+        let res_1 = _mm_unpackhi_epi16(xzr, ywr);
 
         store16(b0, res_0);
         store16(b1, res_1);
