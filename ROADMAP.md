@@ -1,6 +1,6 @@
 # Roadmap
 
-Pure Rust port of meshoptimizer v1.3 (`ref/meshopt`, commit `f0a684f`). Specs/audit log: `docs/spec/`.
+Pure Rust port of meshoptimizer v1.3 + `master` (`ref/meshopt`, commit `c7d40a1`; v1.3 was `f0a684f`). Specs/audit log: `docs/spec/`.
 
 Legend: ✅ done · 🚧 in progress · ⬜ todo · ❓ needs human decision · ➖ intentionally not ported · ⏸ deliberately deferred
 
@@ -26,7 +26,7 @@ Legend: ✅ done · 🚧 in progress · ⬜ todo · ❓ needs human decision · 
 | partition | ✅ | 3/3 + diff-tested |
 | simplifier | ✅ | 26/26 + diff-tested |
 | tangentspace | ✅ | 4/4 + diff-tested |
-| remesher | ✅ | diff-tested + 1 sanity |
+| remesher | ✅ | diff-tested + 1 sanity; smooth/thicken (`master`) diff-tested + golden hashes |
 | opacitymap | ✅ | 3/3 + diff-tested |
 | allocator (`setAllocator`, `setAllocatorCache`) | ➖ not ported | use `#[global_allocator]`; tests N/A |
 | u16 index adapters (C++ templates) | ✅ | 9 u16-vs-u32 equivalence tests |
@@ -52,6 +52,9 @@ Not applicable C tests: `customAllocator`, `customAllocatorCache` (allocator API
 7. ✅ crates.io packaging: only `meshopt-pure` (lib `meshoptimizer`) is published; `gltfpack`, `clusterlod`, demo,
    tools and fuzz are internal (`publish = false`). 1.3.0 (versions follow upstream), MSRV 1.88, MIT with all
    upstream notices (LICENSE.md, NOTICE.md), README; `cargo publish --dry-run` passes. ⬜ Not published yet.
+8. ✅ upstream sync to `master` `c7d40a1` (2026-12-08, no new release): remesher `REMESH_SMOOTH` / `REMESH_THICKEN`,
+   SIMD filter repacking (SSE/NEON/Wasm), NEON fixed-point conversions and color alpha expansion, NEON meshlet TBL2
+   lookup, demo remesh calls. Filter hashes unchanged on all ISAs (verified against the new C++).
 
 ## Tools
 

@@ -9,7 +9,8 @@ endorsed by the meshoptimizer authors.
 The port follows the C++ API and behaviour closely: every algorithm produces bit-identical output
 to the upstream library (checked against the C++ build on real and generated meshes and fuzzed
 inputs), and the upstream tests are ported 1:1. Versions follow upstream: 1.3.0 is meshoptimizer
-v1.3 (commit `f0a684f`).
+v1.3, kept in sync with upstream `master` (currently commit `c7d40a1`, which adds the remesher
+`REMESH_SMOOTH` / `REMESH_THICKEN` options).
 
 ## What is included
 - `meshopt-pure` (imported as `meshoptimizer`): indexing, vertex cache / overdraw / vertex fetch

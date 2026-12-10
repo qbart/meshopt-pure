@@ -1,6 +1,6 @@
 # 00 — Porting conventions
 
-Reference: `ref/meshopt` (zeux/meshoptimizer, v1.3, commit `f0a684f`). Not versioned; clone with
+Reference: `ref/meshopt` (zeux/meshoptimizer `master`, commit `c7d40a1`: v1.3 plus 30 commits; v1.3 was `f0a684f`). Not versioned; clone with
 `git clone https://github.com/zeux/meshoptimizer.git ref/meshopt`.
 
 ## API mapping

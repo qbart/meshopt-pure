@@ -1,7 +1,7 @@
 # NOTICE
 
 This is an unofficial pure Rust port of [meshoptimizer](https://github.com/zeux/meshoptimizer), translated from
-upstream commit `f0a684f` (v1.3). It is not affiliated with or endorsed by the meshoptimizer authors.
+upstream commit `c7d40a1` (v1.3 plus later `master` commits). It is not affiliated with or endorsed by the meshoptimizer authors.
 
 The Rust sources are translations of the C and C++ sources listed below and have been modified from the originals.
 All of them are MIT licensed (micro_ply and sdefl are MIT or public domain; MIT is used). The copyright notices and the
