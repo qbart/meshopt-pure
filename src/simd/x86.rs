@@ -482,7 +482,10 @@ fn decode_oct16(data: &mut [u8], count: usize) {
 
         // mix x/z and y/w to make 16-bit unpack easier; w is in high 16 bits of z4
         let xzr = _mm_or_si128(_mm_and_si128(xr, _mm_set1_epi32(0xffff)), _mm_slli_epi32::<16>(zr));
-        let ywr = _mm_or_si128(_mm_and_si128(yr, _mm_set1_epi32(0xffff)), _mm_andnot_si128(_mm_set1_epi32(0xffff), z4));
+        let ywr = _mm_or_si128(
+            _mm_and_si128(yr, _mm_set1_epi32(0xffff)),
+            _mm_andnot_si128(_mm_set1_epi32(0xffff), z4),
+        );
 
         // pack x/y/z/w using 16-bit unpacks
         let res_0 = _mm_unpacklo_epi16(xzr, ywr);
